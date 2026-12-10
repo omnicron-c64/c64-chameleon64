@@ -76,6 +76,26 @@ make BOARDS=chameleon64 firmware init compile
 Output: `chameleon64/output_files/c64_chameleon64.rbf` - flash with
 `chacocmd --flashrbf <slot> c64_chameleon64.rbf`. The SD card needs `C64.ROM` (32 KB: BASIC + KERNAL + 1541 DOS).
 
+## C64.ROM
+
+No ROMs are included. Use the [Chameleon ROM Tool](https://github.com/omnicron-c64/chameleon-romtool) (Windows `.exe`; on Linux `sh build_linux.sh`) to make it:
+
+1. Pick **C64.ROM**, then **Commodore** or **JiffyDOS**.
+2. **Download stock ROMs** fetches the Commodore ROMs from zimmers.net. For JiffyDOS, buy the ROM
+   images from go4retro (**Buy JiffyDOS...** lists which ones), then **Import ROM files...**.
+   Every image is checked against known-good checksums.
+3. **Build set...** and save it to the root of the SD card as `C64.ROM`.
+
+You can keep more sets next to it, such as `C64JD.ROM` for JiffyDOS (up to 8 letters,
+then `.ROM`). Load one with **F3** ("Load C64/1541 ROM"); the core restarts with it. To make it the
+default, rename it to `C64.ROM`.
+
+| Offset | Size | Contents |
+|---|---|---|
+| `$00000` | 8 KB | C64 BASIC 901226-01 |
+| `$02000` | 8 KB | C64 KERNAL (901227-03, or JiffyDOS) |
+| `$04000` | 16 KB | 1541 DOS, `$C000-$FFFF` (251968-03, or JiffyDOS) |
+
 ## License
 
 GPL, as the original C64 core and DeMiSTify. `chameleon64/chameleon_usb.vhd` is LGPL (Peter Wendrich, fpga_examples).
