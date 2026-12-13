@@ -2,12 +2,16 @@
 
 The MiST C64 core (mist-devel/c64, itself derived from the MiSTer C64 core and Peter Wendrich's FPGA-64)
 ported to the **Turbo Chameleon 64 V1** (Cyclone III EP3C25) with [DeMiSTify](https://github.com/robinsonb5/DeMiSTify),
-plus Ultimate 64-style extras.
+plus Ultimate 64-style extras. A **V2** build (Cyclone 10 LP) is included as a beta: it has not been tested on V2
+hardware yet, and reports are welcome.
 
 ## Features added for the Chameleon
 
 - **Chameleon V1 board support** via DeMiSTify (832 controller CPU, OSD, SD card), standalone with the
   joystick adapter/docking station, or on a real C64's cartridge port using its keyboard and joysticks.
+- **Chameleon V2 board support (beta, untested on hardware)** in `chameleon64v2/`: the V1 top-level with
+  pwsoft's V2 I/O blocks (`chameleon2_io`, `chameleon2_io_ps2iec`, `chameleon2_io_shiftreg`) in place of the
+  V1 CPLD mux, a 50 to 27 MHz PLL and non-inverted sync, as in the CP/M core's V2 build.
 - **1541 DOS ROM in SDRAM** (frees 16 M9K blocks), with dedicated SDRAM slots and a sector splitter for the
   DeMiSTify SD protocol.
 - **Turbo 2x** (System menu): `Off` / `Software ($D030/31)` / `On`.
@@ -29,6 +33,8 @@ plus Ultimate 64-style extras.
   SID bus-latch decay so `$D600` reads `$00` on a C64).
 - **Empty drive** behaves like a real 1541 (no SYNC) - `74, DRIVE NOT READY`.
 - **CIA interrupt timing** passes VICE `dd0dtest` in both CIA modes - see below.
+- **CPU writes to `$00`/`$01`** go to the 6510's port, and RAM at `$0000`/`$0001` gets the VIC-II's phi1 byte
+  as on a real C64, where the 6510 leaves the data bus floating for these writes (since v0.2.2, issue #1).
 - **Buttons**: left = menu, middle = cartridge freeze, right = C64 reset (keeps settings and mounted disk),
   middle + right held = back to the Chameleon menu (slot 0).
 - **USB debugging** with `chacocmd` while the core runs (pwsoft `chameleon_usb.vhd`):
@@ -61,7 +67,8 @@ where a CPU cycle trace captured over USB showed the failing cycles. The fixes a
 
 ## Building
 
-Requires Quartus II 13.1 (Cyclone III) and the DeMiSTify toolchain (vbcc / EightThirtyTwo).
+Requires Quartus II 13.1 (Cyclone III, V1), Quartus Prime 18.1 Lite (Cyclone 10 LP, V2) and the DeMiSTify
+toolchain (vbcc / EightThirtyTwo).
 
 ```
 git clone https://github.com/robinsonb5/DeMiSTify.git ../DeMiSTify
@@ -71,10 +78,12 @@ cd ../c64-chameleon64 && ln -s ../DeMiSTify DeMiSTify
 git submodule update --init --recursive
 git -C rtl/mist/mist-modules apply ../../../patches/mist-modules-uci.patch
 make BOARDS=chameleon64 firmware init compile
+make BOARDS=chameleon64v2 BOARD=chameleon64v2 init compile   # V2 (beta)
 ```
 
-Output: `chameleon64/output_files/c64_chameleon64.rbf` - flash with
-`chacocmd --flashrbf <slot> c64_chameleon64.rbf`. The SD card needs `C64.ROM` (32 KB: BASIC + KERNAL + 1541 DOS).
+Output: `chameleon64/output_files/c64_chameleon64.rbf` (V1) or
+`chameleon64v2/output_files/c64_chameleon64v2.rbf` (V2) - flash with
+`chacocmd --flashrbf <slot> <file>.rbf`. The SD card needs `C64.ROM` (32 KB: BASIC + KERNAL + 1541 DOS).
 
 ## C64.ROM
 
