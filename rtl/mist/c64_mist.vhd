@@ -503,6 +503,21 @@ end component progressbar;
 	signal ioctl_ram_wr: std_logic;
 	signal ioctl_bs: std_logic_vector(1 downto 0); -- byte select
 	signal ioctl_download: std_logic;
+	-- USB download port: feeds the same ioctl path as the OSD file loader
+	signal dio_download   : std_logic;
+	signal dio_index      : std_logic_vector(7 downto 0);
+	signal dio_wr         : std_logic;
+	signal dio_addr       : std_logic_vector(24 downto 0);
+	signal dio_data       : std_logic_vector(7 downto 0);
+	signal usb_dl         : std_logic := '0';
+	signal usb_sel        : std_logic := '0';  -- USB owns the ioctl signals (kept after close)
+	signal usb_dl_index   : std_logic_vector(7 downto 0) := (others => '0');
+	signal usb_dl_wr      : std_logic := '0';
+	signal usb_dl_addr    : std_logic_vector(24 downto 0) := (others => '0');
+	signal usb_dl_next    : std_logic_vector(24 downto 0) := (others => '0');
+	signal usb_dl_data    : std_logic_vector(7 downto 0) := (others => '0');
+	signal usb_detach     : std_logic := '0';
+	signal usb_detach_cnt : unsigned(3 downto 0) := (others => '0');
 
 	signal prg_reg_update: std_logic;
 	signal prg_start: std_logic_vector(15 downto 0);
@@ -894,7 +909,7 @@ begin
 	st_scandoubler_fx   <= status(9 downto 8);
 	st_audio_filter_off <= status(6);
 	st_palette          <= unsigned(status(35 downto 33));
-	st_detach_cartdrige <= status(5);
+	st_detach_cartdrige <= status(5) or usb_detach;
 	st_cia_mode         <= status(4);
 	st_swap_joystick    <= status(3);
 	st_ntsc             <= status(2);
@@ -915,12 +930,21 @@ begin
 
 		clkref_n => '0',
 
-		ioctl_download => ioctl_download,
-		ioctl_index => ioctl_index,
-		ioctl_wr => ioctl_wr,
-		ioctl_addr => ioctl_addr,
-		ioctl_dout => ioctl_data
+		ioctl_download => dio_download,
+		ioctl_index => dio_index,
+		ioctl_wr => dio_wr,
+		ioctl_addr => dio_addr,
+		ioctl_dout => dio_data
 	);
+
+	-- From the start of a USB download until the OSD loader starts its next one, USB
+	-- replaces data_io's outputs; the index stays after close so the end-of-download
+	-- logic (cartridge attach, PRG pointers) sees which file finished.
+	ioctl_download <= usb_dl       when usb_sel = '1' else dio_download;
+	ioctl_index    <= usb_dl_index when usb_sel = '1' else dio_index;
+	ioctl_wr       <= usb_dl_wr    when usb_sel = '1' else dio_wr;
+	ioctl_addr     <= usb_dl_addr  when usb_sel = '1' else dio_addr;
+	ioctl_data     <= usb_dl_data  when usb_sel = '1' else dio_data;
 
 	cart_loading <= '1' when ioctl_download = '1' and ioctl_index = FILE_CRT else '0';
 
@@ -2014,13 +2038,42 @@ begin
 			dbg_req_s <= dbg_req_s(1 downto 0) & DBG_REQ;
 			dbg_idle0_d <= idle0;
 			dbg_res <= dbg_res(0) & '0';
+			usb_dl_wr <= '0';
+			if dio_download = '1' and usb_dl = '0' then
+				usb_sel <= '0';
+			end if;
+			if usb_detach_cnt /= 0 then
+				usb_detach_cnt <= usb_detach_cnt - 1;
+			else
+				usb_detach <= '0';
+			end if;
 			if dbg_busy = '0' then
 				if dbg_req_s(2) /= dbg_ack_r then
 					dbg_a  <= DBG_ADDR;
 					dbg_wr <= DBG_WE;
 					dbg_wd <= DBG_WDATA;
 					if DBG_ADDR(30) = '1' then
-						if DBG_WE = '1' then
+						if DBG_WE = '1' and DBG_ADDR(12) = '1' then
+							-- $1000-$1FFF: next download byte (address ignored)
+							if usb_dl = '1' then
+								usb_dl_data <= DBG_WDATA;
+								usb_dl_addr <= usb_dl_next;
+								usb_dl_next <= std_logic_vector(unsigned(usb_dl_next) + 1);
+								usb_dl_wr   <= '1';
+							end if;
+						elsif DBG_WE = '1' then
+							if DBG_ADDR(7 downto 0) = x"A0" then
+								-- open a download with this file index (2 = CRT, $42 = PRG, $C2 = REU)
+								usb_dl_index <= DBG_WDATA;
+								usb_dl_next  <= (others => '0');
+								usb_dl       <= '1';
+								usb_sel      <= '1';
+							elsif DBG_ADDR(7 downto 0) = x"A1" then
+								usb_dl <= '0';          -- close the download
+							elsif DBG_ADDR(7 downto 0) = x"A2" then
+								usb_detach <= '1';      -- detach cartridge (like the OSD item)
+								usb_detach_cnt <= (others => '1');
+							end if;
 							if DBG_ADDR(7 downto 0) = x"10" then
 								dbg_turbo <= DBG_WDATA(1 downto 0);
 							elsif DBG_ADDR(7 downto 0) = x"80" then
@@ -2048,6 +2101,17 @@ begin
 									when others => null;
 								end case;
 							end if;
+						elsif DBG_ADDR(7 downto 4) = x"A" then
+							case DBG_ADDR(3 downto 0) is
+								when x"0" => dbg_rd <= "000000" & cart_attached & usb_dl;
+								when x"1" => dbg_rd <= usb_dl_index;
+								when x"4" => dbg_rd <= usb_dl_next(7 downto 0);
+								when x"5" => dbg_rd <= usb_dl_next(15 downto 8);
+								when x"6" => dbg_rd <= usb_dl_next(23 downto 16);
+								when x"E" => dbg_rd <= x"44";   -- 'D': USB download present
+								when x"F" => dbg_rd <= x"01";
+								when others => dbg_rd <= x"00";
+							end case;
 						elsif DBG_ADDR(7 downto 5) = "100" then
 							-- monitor reads $80-$9F
 							case DBG_ADDR(4 downto 0) is
