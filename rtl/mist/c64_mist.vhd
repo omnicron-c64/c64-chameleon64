@@ -453,6 +453,16 @@ end component progressbar;
 	signal dbg_iec_hold   : std_logic;
 	signal dbg_turbo_en   : std_logic;
 	signal dbg_vs_d       : std_logic := '0';
+	-- USB monitor (debug window $80-$9F)
+	signal mon_bp_en      : std_logic_vector(3 downto 0) := "0000";
+	signal mon_bp         : unsigned(63 downto 0) := (others => '0');
+	signal mon_brk_t      : std_logic := '0';
+	signal mon_run_t      : std_logic := '0';
+	signal mon_step_t     : std_logic := '0';
+	signal mon_halted     : std_logic;
+	signal mon_cnt        : unsigned(7 downto 0);
+	signal mon_pc         : unsigned(15 downto 0);
+	signal mon_regs       : std_logic_vector(63 downto 0);
 	signal turbo_sel_eff  : std_logic_vector(1 downto 0);
 	signal drv_mtr        : std_logic_vector(DRIVE_N-1 downto 0) := (others => '0');
 	signal drv_mtr_s      : std_logic_vector(1 downto 0) := "00";
@@ -1586,6 +1596,15 @@ begin
 		dbgTurboCnt => dbg_turbo_cnt,
 		dbgIecHold => dbg_iec_hold,
 		dbgTurboEn => dbg_turbo_en,
+		dbgBpEn    => mon_bp_en,
+		dbgBpAddr  => mon_bp,
+		dbgBrkTgl  => mon_brk_t,
+		dbgRunTgl  => mon_run_t,
+		dbgStepTgl => mon_step_t,
+		dbgHalted  => mon_halted,
+		dbgHaltCnt => mon_cnt,
+		dbgBrkPc   => mon_pc,
+		dbgRegs    => mon_regs,
 		turboBlock => drv_mtr_s(1),
 		ext_keys => C64_KEYS,
 		ext_restore_n => C64_RESTORE_N,
@@ -2004,7 +2023,59 @@ begin
 						if DBG_WE = '1' then
 							if DBG_ADDR(7 downto 0) = x"10" then
 								dbg_turbo <= DBG_WDATA(1 downto 0);
+							elsif DBG_ADDR(7 downto 0) = x"80" then
+								-- monitor command: 1 break now, 2 run, 3 step
+								case DBG_WDATA(1 downto 0) is
+									when "01" => mon_brk_t <= not mon_brk_t;
+									when "10" => mon_run_t <= not mon_run_t;
+									when "11" => mon_step_t <= not mon_step_t;
+									when others => null;
+								end case;
+							elsif DBG_ADDR(7 downto 0) = x"81" then
+								mon_bp_en <= DBG_WDATA(3 downto 0);
 							end if;
+							if DBG_ADDR(7 downto 4) = x"8" and DBG_ADDR(3 downto 2) /= "00" then
+								-- $84-$8B: breakpoint 0-3, lo/hi at $84+2n
+								case DBG_ADDR(3 downto 0) is
+									when x"4" => mon_bp(7 downto 0)   <= unsigned(DBG_WDATA);
+									when x"5" => mon_bp(15 downto 8)  <= unsigned(DBG_WDATA);
+									when x"6" => mon_bp(23 downto 16) <= unsigned(DBG_WDATA);
+									when x"7" => mon_bp(31 downto 24) <= unsigned(DBG_WDATA);
+									when x"8" => mon_bp(39 downto 32) <= unsigned(DBG_WDATA);
+									when x"9" => mon_bp(47 downto 40) <= unsigned(DBG_WDATA);
+									when x"A" => mon_bp(55 downto 48) <= unsigned(DBG_WDATA);
+									when x"B" => mon_bp(63 downto 56) <= unsigned(DBG_WDATA);
+									when others => null;
+								end case;
+							end if;
+						elsif DBG_ADDR(7 downto 5) = "100" then
+							-- monitor reads $80-$9F
+							case DBG_ADDR(4 downto 0) is
+								when "00000" => dbg_rd <= "0000000" & mon_halted;
+								when "00001" => dbg_rd <= "0000" & mon_bp_en;
+								when "00010" => dbg_rd <= std_logic_vector(mon_cnt);
+								when "00100" => dbg_rd <= std_logic_vector(mon_bp(7 downto 0));
+								when "00101" => dbg_rd <= std_logic_vector(mon_bp(15 downto 8));
+								when "00110" => dbg_rd <= std_logic_vector(mon_bp(23 downto 16));
+								when "00111" => dbg_rd <= std_logic_vector(mon_bp(31 downto 24));
+								when "01000" => dbg_rd <= std_logic_vector(mon_bp(39 downto 32));
+								when "01001" => dbg_rd <= std_logic_vector(mon_bp(47 downto 40));
+								when "01010" => dbg_rd <= std_logic_vector(mon_bp(55 downto 48));
+								when "01011" => dbg_rd <= std_logic_vector(mon_bp(63 downto 56));
+								when "01110" => dbg_rd <= x"4D";   -- 'M': monitor present
+								when "01111" => dbg_rd <= x"01";   -- monitor version
+								when "10000" => dbg_rd <= std_logic_vector(mon_pc(7 downto 0));
+								when "10001" => dbg_rd <= std_logic_vector(mon_pc(15 downto 8));
+								when "10010" => dbg_rd <= mon_regs(7 downto 0);    -- A
+								when "10011" => dbg_rd <= mon_regs(15 downto 8);   -- X
+								when "10100" => dbg_rd <= mon_regs(23 downto 16);  -- Y
+								when "10101" => dbg_rd <= mon_regs(39 downto 32);  -- S
+								when "10110" => dbg_rd <= mon_regs(31 downto 24);  -- P
+								when "10111" => dbg_rd <= std_logic_vector(dbg_cpu_io);
+								when "11000" => dbg_rd <= mon_regs(55 downto 48);  -- live PC lo
+								when "11001" => dbg_rd <= mon_regs(63 downto 56);  -- live PC hi
+								when others  => dbg_rd <= x"00";
+							end case;
 						elsif DBG_ADDR(7 downto 0) = x"04" then
 							dbg_rd <= std_logic_vector(dbg_turbo_frm(7 downto 0));
 						elsif DBG_ADDR(7 downto 0) = x"05" then

@@ -65,6 +65,16 @@ entity fpga64_sid_iec is
 		dbgTurboCnt : out unsigned(15 downto 0); -- USB debug: free-running count of early (turbo) CPU cycles
 		dbgIecHold  : out std_logic;             -- USB debug: CIA2 1 MHz hold active
 		dbgTurboEn  : out std_logic;             -- USB debug: turbo requested (menu/$D030/$D031)
+		-- USB monitor: breakpoints at opcode fetches, break/run/step (toggles), registers
+		dbgBpEn     : in  std_logic_vector(3 downto 0) := "0000";
+		dbgBpAddr   : in  unsigned(63 downto 0) := (others => '0');
+		dbgBrkTgl   : in  std_logic := '0';
+		dbgRunTgl   : in  std_logic := '0';
+		dbgStepTgl  : in  std_logic := '0';
+		dbgHalted   : out std_logic;
+		dbgHaltCnt  : out unsigned(7 downto 0);
+		dbgBrkPc    : out unsigned(15 downto 0);
+		dbgRegs     : out std_logic_vector(63 downto 0);
 		turboBlock  : in  std_logic := '0';      -- drive busy (motor on): keep 1 MHz
 
 		-- VGA/SCART interface
@@ -224,6 +234,19 @@ architecture rtl of fpga64_sid_iec is
 	signal iec_evt: std_logic := '0';
 
 	signal enableCpu: std_logic;
+	signal enableCpuRaw: std_logic;
+	-- USB monitor
+	signal cpuSync    : std_logic;
+	signal cpuRegs    : std_logic_vector(63 downto 0);
+	signal mon_halt   : std_logic := '0';
+	signal mon_step   : std_logic := '0';
+	signal mon_brk    : std_logic := '0';
+	signal mon_hit    : std_logic;
+	signal mon_cnt    : unsigned(7 downto 0) := (others => '0');
+	signal mon_pc     : unsigned(15 downto 0) := (others => '0');
+	signal mon_brk_d  : std_logic := '0';
+	signal mon_run_d  : std_logic := '0';
+	signal mon_step_d : std_logic := '0';
 	signal enableVic : std_logic;
 	signal enablePixel : std_logic;
 
@@ -551,20 +574,20 @@ begin
 			enableVic <= '0';
 			enableCia_n <= '0';
 			enableCia_p <= '0';
-			enableCpu <= '0';
+			enableCpuRaw <= '0';
 
 			case sysCycle is
 			when CYCLE_VIC2 =>
 				enableVic <= '1';
 			when CYCLE_CPU6 =>
 				if turbo_en_sync = '1' and turbo_ok = '1' then
-					enableCpu <= '1';
+					enableCpuRaw <= '1';
 				end if;
 				turbo_dis <= '0';
 			when CYCLE_CPUE =>
 				enableVic <= '1';
 				if turbo_stall = '0' then
-					enableCpu <= '1';
+					enableCpuRaw <= '1';
 				end if;
 				turbo_en_sync <= turbo_en;
 				if dma_n = '0' or cs_color = '1' or cs_vic = '1' or cs_cia1 = '1' or cs_cia2 = '1' or cs_sid = '1' or cs_ioE = '1' or cs_ioF = '1' then
@@ -937,6 +960,54 @@ div1m: process(clk32)          -- this process divides 32 MHz to 1MHz (ce pulse 
 -- -----------------------------------------------------------------------
 	baLoc <= baVic and dma_n;
 
+	-- USB monitor. A breakpoint (or break request, or the end of a single step) is
+	-- taken on an opcode fetch: that fetch cycle still runs, so the previous
+	-- instruction's register results are committed (T65 writes them during the next
+	-- fetch), then the CPU enable is held low. The instruction at the break PC has
+	-- not executed yet; run/step simply let the CPU continue.
+	enableCpu <= enableCpuRaw and not mon_halt;
+	mon_hit <= '1' when (dbgBpEn(0) = '1' and cpuAddr = dbgBpAddr(15 downto 0)) or
+	                    (dbgBpEn(1) = '1' and cpuAddr = dbgBpAddr(31 downto 16)) or
+	                    (dbgBpEn(2) = '1' and cpuAddr = dbgBpAddr(47 downto 32)) or
+	                    (dbgBpEn(3) = '1' and cpuAddr = dbgBpAddr(63 downto 48)) else '0';
+	process(clk32)
+	begin
+		if rising_edge(clk32) then
+			mon_brk_d <= dbgBrkTgl;
+			mon_run_d <= dbgRunTgl;
+			mon_step_d <= dbgStepTgl;
+			if dbgBrkTgl /= mon_brk_d then
+				mon_brk <= '1';
+			end if;
+			if mon_halt = '1' then
+				if dbgRunTgl /= mon_run_d then
+					mon_halt <= '0';
+				end if;
+				if dbgStepTgl /= mon_step_d then
+					mon_halt <= '0';
+					mon_step <= '1';
+				end if;
+			elsif enableCpu = '1' and cpuSync = '1' and baLoc = '1' then
+				if mon_brk = '1' or mon_step = '1' or mon_hit = '1' then
+					mon_halt <= '1';
+					mon_pc   <= cpuAddr;
+					mon_cnt  <= mon_cnt + 1;
+					mon_brk  <= '0';
+					mon_step <= '0';
+				end if;
+			end if;
+			if reset = '1' then
+				mon_halt <= '0';
+				mon_step <= '0';
+				mon_brk  <= '0';
+			end if;
+		end if;
+	end process;
+	dbgHalted  <= mon_halt;
+	dbgHaltCnt <= mon_cnt;
+	dbgBrkPc   <= mon_pc;
+	dbgRegs    <= cpuRegs;
+
 	cpu: entity work.cpu_6510
 
 		port map (
@@ -954,7 +1025,9 @@ div1m: process(clk32)          -- this process divides 32 MHz to 1MHz (ce pulse 
 			we => cpuWe,
 
 			diIO => cpuIO(7) & cpuIO(6) & '0' & cass_sense & cpuIO(3) & "111",
-			doIO => cpuIO
+			doIO => cpuIO,
+			sync => cpuSync,
+			regs => cpuRegs
 		);
 
 	cass_motor <= cpuIO(5);
