@@ -68,6 +68,9 @@ entity fpga64_sid_iec is
 		-- USB monitor: breakpoints at opcode fetches, break/run/step (toggles), registers
 		dbgBpEn     : in  std_logic_vector(3 downto 0) := "0000";
 		dbgBpAddr   : in  unsigned(63 downto 0) := (others => '0');
+		dbgBpMode   : in  std_logic_vector(7 downto 0) := (others => '0');
+		dbgCause    : out std_logic_vector(2 downto 0);
+		dbgWatch    : out std_logic_vector(47 downto 0);  -- PC of the access, R/W, data, address
 		dbgBrkTgl   : in  std_logic := '0';
 		dbgRunTgl   : in  std_logic := '0';
 		dbgStepTgl  : in  std_logic := '0';
@@ -242,6 +245,15 @@ architecture rtl of fpga64_sid_iec is
 	signal mon_step   : std_logic := '0';
 	signal mon_brk    : std_logic := '0';
 	signal mon_hit    : std_logic;
+	signal mon_whit   : std_logic;
+	signal mon_m      : std_logic_vector(3 downto 0);
+	signal mon_wpend  : std_logic := '0';
+	signal mon_cause  : std_logic_vector(2 downto 0) := "000";
+	signal mon_ipc    : unsigned(15 downto 0) := (others => '0');
+	signal mon_wpc    : unsigned(15 downto 0) := (others => '0');
+	signal mon_wa     : unsigned(15 downto 0) := (others => '0');
+	signal mon_wd     : unsigned(7 downto 0) := (others => '0');
+	signal mon_wwe    : std_logic := '0';
 	signal mon_cnt    : unsigned(7 downto 0) := (others => '0');
 	signal mon_pc     : unsigned(15 downto 0) := (others => '0');
 	signal mon_brk_d  : std_logic := '0';
@@ -966,10 +978,28 @@ div1m: process(clk32)          -- this process divides 32 MHz to 1MHz (ce pulse 
 	-- fetch), then the CPU enable is held low. The instruction at the break PC has
 	-- not executed yet; run/step simply let the CPU continue.
 	enableCpu <= enableCpuRaw and not mon_halt;
-	mon_hit <= '1' when (dbgBpEn(0) = '1' and cpuAddr = dbgBpAddr(15 downto 0)) or
-	                    (dbgBpEn(1) = '1' and cpuAddr = dbgBpAddr(31 downto 16)) or
-	                    (dbgBpEn(2) = '1' and cpuAddr = dbgBpAddr(47 downto 32)) or
-	                    (dbgBpEn(3) = '1' and cpuAddr = dbgBpAddr(63 downto 48)) else '0';
+	-- address matches; a breakpoint's mode says when it counts: 00 opcode fetch,
+	-- 01 data read, 10 data write, 11 either (watch: stop after that instruction)
+	mon_m(0) <= '1' when dbgBpEn(0) = '1' and cpuAddr = dbgBpAddr(15 downto 0)  else '0';
+	mon_m(1) <= '1' when dbgBpEn(1) = '1' and cpuAddr = dbgBpAddr(31 downto 16) else '0';
+	mon_m(2) <= '1' when dbgBpEn(2) = '1' and cpuAddr = dbgBpAddr(47 downto 32) else '0';
+	mon_m(3) <= '1' when dbgBpEn(3) = '1' and cpuAddr = dbgBpAddr(63 downto 48) else '0';
+	process(mon_m, dbgBpMode, cpuWe)
+		variable x, w : std_logic;
+	begin
+		x := '0'; w := '0';
+		for i in 0 to 3 loop
+			if mon_m(i) = '1' then
+				if dbgBpMode(2 * i + 1 downto 2 * i) = "00" then
+					x := '1';
+				elsif (dbgBpMode(2 * i) = '1' and cpuWe = '0') or (dbgBpMode(2 * i + 1) = '1' and cpuWe = '1') then
+					w := '1';
+				end if;
+			end if;
+		end loop;
+		mon_hit <= x;
+		mon_whit <= w;
+	end process;
 	process(clk32)
 	begin
 		if rising_edge(clk32) then
@@ -988,24 +1018,41 @@ div1m: process(clk32)          -- this process divides 32 MHz to 1MHz (ce pulse 
 					mon_step <= '1';
 				end if;
 			elsif enableCpu = '1' and cpuSync = '1' and baLoc = '1' then
-				if mon_brk = '1' or mon_step = '1' or mon_hit = '1' then
+				mon_ipc <= cpuAddr;
+				if mon_brk = '1' or mon_step = '1' or mon_hit = '1' or mon_wpend = '1' then
 					mon_halt <= '1';
 					mon_pc   <= cpuAddr;
 					mon_cnt  <= mon_cnt + 1;
 					mon_brk  <= '0';
 					mon_step <= '0';
+					mon_wpend <= '0';
+					if mon_wpend = '1' then    mon_cause <= "100";
+					elsif mon_hit = '1' then   mon_cause <= "001";
+					elsif mon_brk = '1' then   mon_cause <= "010";
+					else                       mon_cause <= "011";
+					end if;
 				end if;
+			elsif enableCpu = '1' and cpuSync = '0' and (baLoc = '1' or cpuWe = '1') and
+			      mon_whit = '1' and mon_wpend = '0' then
+				mon_wpend <= '1';
+				mon_wa  <= cpuAddr;
+				if cpuWe = '1' then mon_wd <= cpuDo; else mon_wd <= cpuDi; end if;
+				mon_wwe <= cpuWe;
+				mon_wpc <= mon_ipc;
 			end if;
 			if reset = '1' then
 				mon_halt <= '0';
 				mon_step <= '0';
 				mon_brk  <= '0';
+				mon_wpend <= '0';
 			end if;
 		end if;
 	end process;
 	dbgHalted  <= mon_halt;
 	dbgHaltCnt <= mon_cnt;
 	dbgBrkPc   <= mon_pc;
+	dbgCause   <= mon_cause;
+	dbgWatch   <= std_logic_vector(mon_wpc) & "0000000" & mon_wwe & std_logic_vector(mon_wd) & std_logic_vector(mon_wa);
 	dbgRegs    <= cpuRegs;
 
 	cpu: entity work.cpu_6510

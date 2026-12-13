@@ -455,6 +455,9 @@ end component progressbar;
 	signal dbg_vs_d       : std_logic := '0';
 	-- USB monitor (debug window $80-$9F)
 	signal mon_bp_en      : std_logic_vector(3 downto 0) := "0000";
+	signal mon_bp_mode    : std_logic_vector(7 downto 0) := (others => '0');
+	signal mon_cause      : std_logic_vector(2 downto 0);
+	signal mon_watch      : std_logic_vector(47 downto 0);
 	signal mon_bp         : unsigned(63 downto 0) := (others => '0');
 	signal mon_brk_t      : std_logic := '0';
 	signal mon_run_t      : std_logic := '0';
@@ -1622,6 +1625,9 @@ begin
 		dbgTurboEn => dbg_turbo_en,
 		dbgBpEn    => mon_bp_en,
 		dbgBpAddr  => mon_bp,
+		dbgBpMode  => mon_bp_mode,
+		dbgCause   => mon_cause,
+		dbgWatch   => mon_watch,
 		dbgBrkTgl  => mon_brk_t,
 		dbgRunTgl  => mon_run_t,
 		dbgStepTgl => mon_step_t,
@@ -2086,6 +2092,8 @@ begin
 								end case;
 							elsif DBG_ADDR(7 downto 0) = x"81" then
 								mon_bp_en <= DBG_WDATA(3 downto 0);
+							elsif DBG_ADDR(7 downto 0) = x"83" then
+								mon_bp_mode <= DBG_WDATA;
 							end if;
 							if DBG_ADDR(7 downto 4) = x"8" and DBG_ADDR(3 downto 2) /= "00" then
 								-- $84-$8B: breakpoint 0-3, lo/hi at $84+2n
@@ -2118,6 +2126,8 @@ begin
 								when "00000" => dbg_rd <= "0000000" & mon_halted;
 								when "00001" => dbg_rd <= "0000" & mon_bp_en;
 								when "00010" => dbg_rd <= std_logic_vector(mon_cnt);
+								when "00011" => dbg_rd <= mon_bp_mode;
+								when "01100" => dbg_rd <= "00000" & mon_cause;
 								when "00100" => dbg_rd <= std_logic_vector(mon_bp(7 downto 0));
 								when "00101" => dbg_rd <= std_logic_vector(mon_bp(15 downto 8));
 								when "00110" => dbg_rd <= std_logic_vector(mon_bp(23 downto 16));
@@ -2127,7 +2137,7 @@ begin
 								when "01010" => dbg_rd <= std_logic_vector(mon_bp(55 downto 48));
 								when "01011" => dbg_rd <= std_logic_vector(mon_bp(63 downto 56));
 								when "01110" => dbg_rd <= x"4D";   -- 'M': monitor present
-								when "01111" => dbg_rd <= x"01";   -- monitor version
+								when "01111" => dbg_rd <= x"02";   -- monitor version (2: watch)
 								when "10000" => dbg_rd <= std_logic_vector(mon_pc(7 downto 0));
 								when "10001" => dbg_rd <= std_logic_vector(mon_pc(15 downto 8));
 								when "10010" => dbg_rd <= mon_regs(7 downto 0);    -- A
@@ -2138,6 +2148,12 @@ begin
 								when "10111" => dbg_rd <= std_logic_vector(dbg_cpu_io);
 								when "11000" => dbg_rd <= mon_regs(55 downto 48);  -- live PC lo
 								when "11001" => dbg_rd <= mon_regs(63 downto 56);  -- live PC hi
+								when "11010" => dbg_rd <= mon_watch(7 downto 0);    -- watch: address lo
+								when "11011" => dbg_rd <= mon_watch(15 downto 8);   --        address hi
+								when "11100" => dbg_rd <= mon_watch(23 downto 16);  --        data
+								when "11101" => dbg_rd <= mon_watch(31 downto 24);  --        bit 0 = write
+								when "11110" => dbg_rd <= mon_watch(39 downto 32);  --        PC of the instruction lo
+								when "11111" => dbg_rd <= mon_watch(47 downto 40);  --        hi
 								when others  => dbg_rd <= x"00";
 							end case;
 						elsif DBG_ADDR(7 downto 0) = x"04" then
