@@ -361,6 +361,8 @@ component cartridge port
 	IOF_ena     : out std_logic;
 	max_ram     : out std_logic;
 	ext_sid_cs  : out std_logic;
+	dbg_bank_lo : out std_logic_vector(7 downto 0);
+	dbg_bank_hi : out std_logic_vector(7 downto 0);
 	freeze_key  : in  std_logic;
 	nmi         : out std_logic;
 	nmi_ack     : in  std_logic
@@ -568,6 +570,8 @@ end component progressbar;
 	signal romH             : std_logic;												-- cart romH from buslogic LCA
 	signal UMAXromH         : std_logic;												-- VIC II Ultimax access - LCA
 	signal ext_sid_cs       : std_logic;
+	signal cart_bank_lo_d   : std_logic_vector(7 downto 0);
+	signal cart_bank_hi_d   : std_logic_vector(7 downto 0);
 
 	signal CPU_hasbus		: std_logic;
 	signal c64_ba        : std_logic;
@@ -993,6 +997,8 @@ begin
 		IOF_ena => ioF_rom,
 		max_ram => max_ram,
 		ext_sid_cs => ext_sid_cs,
+		dbg_bank_lo => cart_bank_lo_d,
+		dbg_bank_hi => cart_bank_hi_d,
 		freeze_key => cart_freeze,
 		nmi => nmi,
 		nmi_ack => nmi_ack
@@ -2116,8 +2122,13 @@ begin
 								when x"4" => dbg_rd <= usb_dl_next(7 downto 0);
 								when x"5" => dbg_rd <= usb_dl_next(15 downto 8);
 								when x"6" => dbg_rd <= usb_dl_next(23 downto 16);
+								-- live ROML / ROMH 8K block (SDRAM address >> 13)
+								when x"8" => dbg_rd <= cart_bank_lo_d;
+								when x"9" => dbg_rd <= x"01";
+								when x"A" => dbg_rd <= cart_bank_hi_d;
+								when x"B" => dbg_rd <= x"01";
 								when x"E" => dbg_rd <= x"44";   -- 'D': USB download present
-								when x"F" => dbg_rd <= x"01";
+								when x"F" => dbg_rd <= x"02";   -- version 2: live bank at $A8-$AB
 								when others => dbg_rd <= x"00";
 							end case;
 						elsif DBG_ADDR(7 downto 5) = "100" then
