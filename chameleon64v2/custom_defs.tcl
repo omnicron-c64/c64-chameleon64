@@ -10,3 +10,9 @@ set_global_assignment -name ALLOW_ANY_ROM_SIZE_FOR_RECOGNITION ON
 set_global_assignment -name DSP_BLOCK_BALANCING "DSP BLOCKS"
 set_global_assignment -name FITTER_EFFORT "AUTO FIT"
 set_global_assignment -name ON_CHIP_BITSTREAM_DECOMPRESSION ON
+
+# The I/O shift register outputs: keep their registers in the I/O cells,
+# as the SDRAM pins are, so that ser_out_* meet setup on every fit.
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ser_out_clk
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ser_out_dat
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ser_out_rclk
