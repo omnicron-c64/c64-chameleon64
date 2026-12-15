@@ -35,6 +35,18 @@ hardware yet, and reports are welcome.
 - **CIA interrupt timing** passes VICE `dd0dtest` in both CIA modes - see below.
 - **CPU writes to `$00`/`$01`** go to the 6510's port, and RAM at `$0000`/`$0001` gets the VIC-II's phi1 byte
   as on a real C64, where the 6510 leaves the data bus floating for these writes (since v0.2.2, issue #1).
+- **USB disk** (since v0.4.0): a PC can put a D64 or G64 image into the internal 1541 over USB, with no
+  SD card involved, and save the changed image back. [ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) has a disk row for it (Mount, Eject,
+  Save, `LOAD"$"`, read-only); `chaco.py disk mount|eject|status|save` does the same from the command line.
+  The image stays mounted across resets and cartridge changes; a mount from the OSD takes the drive back.
+- **G64 images behave like a real disk** (since v0.4.0): each track turns at its own length and bit
+  density, and the drive's read clock restarts on every flux transition, as the 1541's own read
+  electronics do; long runs of zero bits read back as random weak bits. Tested with copy-protected
+  originals: Defender of the Crown (V-MAX, both sides) and a half-track protected KryoFlux dump load and
+  run, and Edge of Disgrace notices its disk swap over USB. Written G64 data goes back into the track at
+  the drive's own rate.
+- **Disk writes** no longer depend on how many sync bytes the drive ROM writes before a block (since v0.4.0).
+  Formatting (`HEADER`/`N:`) still does not work: the drive model cannot write whole tracks.
 - **Buttons**: left = menu, middle = cartridge freeze, right = C64 reset (keeps settings and mounted disk),
   middle + right held = back to the Chameleon menu (slot 0).
 - **USB debugging** with `chacocmd` while the core runs (pwsoft `chameleon_usb.vhd`):
@@ -45,6 +57,9 @@ hardware yet, and reports are welcome.
   - `$80-$9F` (ChamGUI uses `$880`): USB monitor - breakpoints, read/write watches, break/run/step,
     registers; `$A0-$AF` (`$8A0`): USB download port - cartridges, PRG and REU images through the
     core's own loader, detach, and the cartridge bank in use; file bytes at `$1000-$1FFF`.
+    `$B0-$BF`: USB disk - mount, eject, state and the last block served; the image itself is in SDRAM
+    at `0x800000` (1 MB). Don't read C64 memory over USB while a fast loader runs: the reads can upset
+    its timing.
     [ChamGUI](https://github.com/omnicron-c64/open-source-chameleon-tools) uses both; the registers
     are in its README.
   - **flash only after `chacocmd --start 0`**, with the SD card removed
